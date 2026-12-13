@@ -21,7 +21,8 @@ param(
     [Parameter(Mandatory = $true)][string]$KeyFile,
     [switch]$NewKey,
     [string]$OutFile,
-    [string]$InputFile   # optional: read the value from a file instead of the hidden prompt (automation/tests)
+    [string]$InputFile,  # optional: read the value from a file instead of the hidden prompt (automation/tests)
+    [switch]$Visible     # optional: show the typed/pasted value on screen (your screen only; nothing is saved)
 )
 $ErrorActionPreference = 'Stop'
 
@@ -50,6 +51,8 @@ if ($key.Length -ne 32) { throw "$KeyFile is not a valid Fernet key" }
 
 if ($InputFile) {
     $plain = [IO.File]::ReadAllText($InputFile).TrimEnd("`r", "`n")
+} elseif ($Visible) {
+    $plain = (Read-Host 'Value to encrypt (visible)').Trim()
 } else {
     $secure = Read-Host -AsSecureString 'Value to encrypt (input hidden)'
     $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)

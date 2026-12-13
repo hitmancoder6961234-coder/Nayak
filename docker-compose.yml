@@ -12,7 +12,8 @@
 #   QDRANT_API_KEY (both places)               ->  openssl rand -hex 32
 #   GEMINI_API_KEY / GROQ_API_KEY              ->  your provider keys (at least one)
 #
-#   mkdir -p data/postgres data/qdrant && sudo chown 1000:1000 data/qdrant   # qdrant runs as uid 1000
+#   mkdir -p data/postgres data/qdrant
+#   docker run --rm -v "$PWD/data/qdrant:/d" alpine chown 1000:1000 /d       # qdrant runs as uid 1000
 #   docker compose up -d
 #   docker compose --profile ingest run --rm nayak-ingest                     # load knowledge base once
 

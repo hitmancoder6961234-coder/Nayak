@@ -93,9 +93,9 @@ jobs:
           BACKEND="$REGISTRY/nayak-backend:$TAG"
           docker pull -q "$BACKEND"; docker pull -q "$REGISTRY/nayak-frontend:$TAG"
           mkdir -p ci/data/app ci/data/qdrant ci/secrets
-          docker run --rm "$BACKEND" python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())" > ci/secrets/nayak.key
+          docker run --rm --entrypoint python "$BACKEND" -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())" > ci/secrets/nayak.key
           # a dummy (non-working) provider key, encrypted, to exercise runtime decryption
-          TOKEN=$(docker run --rm -v "$PWD/ci/secrets:/s:ro" "$BACKEND" python -c "from cryptography.fernet import Fernet;print(Fernet(open('/s/nayak.key','rb').read().strip()).encrypt(b'ci-dummy-not-a-real-key').decode())")
+          TOKEN=$(docker run --rm --entrypoint python -v "$PWD/ci/secrets:/s:ro" "$BACKEND" -c "from cryptography.fernet import Fernet;print(Fernet(open('/s/nayak.key','rb').read().strip()).encrypt(b'ci-dummy-not-a-real-key').decode())")
           python3 - "$TAG" "$TOKEN" "$(openssl rand -hex 32)" <<'PY'
           import sys
           tag, token, secret = sys.argv[1:]

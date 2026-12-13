@@ -12,13 +12,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Dependencies (requirements.txt minus the "-e ." self-install line; the
-# package is put on the path through PYTHONPATH instead)
+# package is put on the path through PYTHONPATH instead).
+# beautifulsoup4 is declared in pyproject.toml and used by app/vector_db/ingest.py but is
+# missing from requirements.txt; versions pinned exactly as in uv.lock.
 COPY requirements.txt ./
 RUN grep -v '^-e ' requirements.txt > /tmp/requirements.txt \
  && pip install -r /tmp/requirements.txt \
  && rm /tmp/requirements.txt \
- # beautifulsoup4 is declared in pyproject.toml and used by app/vector_db/ingest.py but is
- # missing from requirements.txt; versions pinned exactly as in uv.lock
  && pip install beautifulsoup4==4.15.0 soupsieve==2.9.2
 
 # Bake the embedding model into the image so the container never has to

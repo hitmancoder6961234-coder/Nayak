@@ -1,0 +1,70 @@
+name: Build knowledge-base snapshot
+
+# Runs the app's own ingest (app.vector_db.ingest) on a GitHub runner, which has enough RAM,
+# and publishes a Qdrant snapshot of the "sih_knowledge_base" collection as a workflow artifact.
+# The snapshot can then be restored into the server's Qdrant without running the ingest there.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+  COLLECTION: sih_knowledge_base
+  QDRANT_IMAGE: qdrant/qdrant:v1.20.3-unprivileged
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start Qdrant
+        run: |
+          set -euo pipefail
+          echo "QK=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          docker network create kb
+          mkdir -p qdrant && sudo chown 1000:1000 qdrant
+
+      - name: Run the app's ingest against Qdrant
+        run: |
+          set -euo pipefail
+          docker run -d --name nayak-qdrant --network kb -e QDRANT__SERVICE__API_KEY="$QK" \
+            -v "$PWD/qdrant:/qdrant/storage" "$QDRANT_IMAGE"
+          for i in $(seq 1 30); do docker run --rm --network kb curlimages/curl -fs -H "api-key: $QK" http://nayak-qdrant:6333/readyz >/dev/null 2>&1 && break; sleep 2; done
+          docker run --rm --network kb --entrypoint python \
+            -e QDRANT_URL=http://nayak-qdrant:6333 -e QDRANT_API_KEY="$QK" \
+            "$REGISTRY/nayak-backend:latest" -m app.vector_db.ingest 2>&1 | grep -vE "UserWarning|self\.|TextEmbedding\(" | tail -20
+
+      - name: Wait until all points are stored, then snapshot
+        run: |
+          set -euo pipefail
+          q(){ docker run --rm --network kb curlimages/curl -fs -H "api-key: $QK" "$@"; }
+          prev=-1
+          for i in $(seq 1 60); do
+            n=$(q "http://nayak-qdrant:6333/collections/$COLLECTION" | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"]["points_count"])')
+            echo "points: $n"; [ "$n" -gt 0 ] && [ "$n" = "$prev" ] && break; prev=$n; sleep 5
+          done
+          echo "POINTS=$n" >> "$GITHUB_ENV"
+          name=$(q -X POST "http://nayak-qdrant:6333/collections/$COLLECTION/snapshots?wait=true" | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"]["name"])')
+          mkdir -p out
+          docker run --rm --network kb -v "$PWD/out:/out" curlimages/curl -fs -H "api-key: $QK" \
+            -o "/out/$COLLECTION.snapshot" "http://nayak-qdrant:6333/collections/$COLLECTION/snapshots/$name"
+          sha256sum "out/$COLLECTION.snapshot" | tee out/SHA256SUMS
+          echo "$n points" > out/POINTS.txt
+          ls -la out
+
+      - name: Upload snapshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-base-snapshot
+          path: out/
+          retention-days: 7

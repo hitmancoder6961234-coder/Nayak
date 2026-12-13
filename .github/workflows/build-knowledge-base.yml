@@ -56,7 +56,7 @@ jobs:
           echo "POINTS=$n" >> "$GITHUB_ENV"
           name=$(q -X POST "http://nayak-qdrant:6333/collections/$COLLECTION/snapshots?wait=true" | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"]["name"])')
           mkdir -p out
-          docker run --rm --network kb -v "$PWD/out:/out" curlimages/curl -fs -H "api-key: $QK" \
+          docker run --rm --user 0 --network kb -v "$PWD/out:/out" curlimages/curl -fs -H "api-key: $QK" \
             -o "/out/$COLLECTION.snapshot" "http://nayak-qdrant:6333/collections/$COLLECTION/snapshots/$name"
           sha256sum "out/$COLLECTION.snapshot" | tee out/SHA256SUMS
           echo "$n points" > out/POINTS.txt

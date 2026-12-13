@@ -1,0 +1,158 @@
+# Nayak - full stack in one compose file
+#
+#   nayak-web      React build served by nginx, proxies /api -> backend (public, via proxy network)
+#   nayak-backend  FastAPI + RAG (internal only)
+#   nayak-db       PostgreSQL     (internal only, data in ./data/postgres)
+#   nayak-qdrant   Qdrant vectors (internal only, data in ./data/qdrant)
+#   nayak-ingest   one-shot knowledge-base loader (profile "ingest", not started by default)
+#
+# Before the first start, replace every CHANGE_ME value below (keep this file private, chmod 600):
+#   POSTGRES_PASSWORD / DATABASE_URL password  ->  openssl rand -hex 24
+#   AUTH_JWT_SECRET                            ->  openssl rand -hex 48
+#   QDRANT_API_KEY (both places)               ->  openssl rand -hex 32
+#   GEMINI_API_KEY / GROQ_API_KEY              ->  your provider keys (at least one)
+#
+#   mkdir -p data/postgres data/qdrant && sudo chown 1000:1000 data/qdrant   # qdrant runs as uid 1000
+#   docker compose up -d
+#   docker compose --profile ingest run --rm nayak-ingest                     # load knowledge base once
+
+name: nayak
+
+x-backend-env: &backend-env
+  GEMINI_API_KEY: "CHANGE_ME"
+  GROQ_API_KEY: "CHANGE_ME"
+  AUTH_JWT_SECRET: "CHANGE_ME"
+  AUTH_JWT_EXPIRY_HOURS: "24"
+  AUTH_GUEST_EXPIRY_HOURS: "2"
+  AUTH_BCRYPT_ROUNDS: "12"
+  CORS_ORIGINS: "https://nayak.opscloud.eu.cc"
+  QDRANT_URL: "http://nayak-qdrant:6333"
+  QDRANT_API_KEY: "CHANGE_ME"
+  DATABASE_URL: "postgresql+psycopg://nayak:CHANGE_ME@nayak-db:5432/nayak"
+
+services:
+  nayak-web:
+    image: ghcr.io/hitmancoder6961234-coder/nayak-frontend:latest
+    container_name: nayak-web
+    restart: unless-stopped
+    depends_on:
+      - nayak-backend
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 64m
+    oom_score_adj: 500
+    networks:
+      - proxy
+      - nayak-internal
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.nayak.rule=Host(`nayak.opscloud.eu.cc`)
+      - traefik.http.routers.nayak.entrypoints=websecure
+      - traefik.http.routers.nayak.tls.certresolver=letsencrypt
+      - traefik.http.services.nayak.loadbalancer.server.port=8080
+      - com.centurylinklabs.watchtower.enable=true
+
+  nayak-backend:
+    image: ghcr.io/hitmancoder6961234-coder/nayak-backend:latest
+    container_name: nayak-backend
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+    depends_on:
+      nayak-db:
+        condition: service_healthy
+      nayak-qdrant:
+        condition: service_started
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    memswap_limit: 1g
+    oom_score_adj: 500
+    networks:
+      - nayak-internal
+      - nayak-egress
+    labels:
+      - traefik.enable=false
+      - com.centurylinklabs.watchtower.enable=true
+
+  nayak-db:
+    image: postgres:17-alpine
+    container_name: nayak-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "nayak"
+      POSTGRES_USER: "nayak"
+      POSTGRES_PASSWORD: "CHANGE_ME"
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nayak -d nayak"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    oom_score_adj: 500
+    networks:
+      - nayak-internal
+    labels:
+      - traefik.enable=false
+
+  nayak-qdrant:
+    image: qdrant/qdrant:v1.20.3-unprivileged
+    container_name: nayak-qdrant
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: "CHANGE_ME"
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - ./data/qdrant:/qdrant/storage
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 384m
+    oom_score_adj: 500
+    networks:
+      - nayak-internal
+    labels:
+      - traefik.enable=false
+
+  nayak-ingest:
+    image: ghcr.io/hitmancoder6961234-coder/nayak-backend:latest
+    profiles: ["ingest"]
+    restart: "no"
+    environment:
+      <<: *backend-env
+      RUN_MIGRATIONS: "false"
+    entrypoint: []
+    command: ["python", "-m", "app.vector_db.ingest"]
+    depends_on:
+      - nayak-qdrant
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    memswap_limit: 1g
+    oom_score_adj: 800
+    networks:
+      - nayak-internal
+    labels:
+      - traefik.enable=false
+
+networks:
+  proxy:
+    external: true
+  nayak-internal:
+    internal: true
+  nayak-egress: {}

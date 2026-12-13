@@ -57,7 +57,6 @@ services:
       - traefik.http.routers.nayak.entrypoints=websecure
       - traefik.http.routers.nayak.tls.certresolver=letsencrypt
       - traefik.http.services.nayak.loadbalancer.server.port=8080
-      - com.centurylinklabs.watchtower.enable=true
 
   nayak-backend:
     image: ghcr.io/hitmancoder6961234-coder/nayak-backend:latest
@@ -82,7 +81,6 @@ services:
       - nayak-egress
     labels:
       - traefik.enable=false
-      - com.centurylinklabs.watchtower.enable=true
 
   nayak-db:
     image: postgres:17-alpine

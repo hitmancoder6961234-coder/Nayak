@@ -1,35 +1,49 @@
 # Nayak - full stack in one compose file
 #
-#   nayak-web      React build served by nginx, proxies /api -> backend (public, via proxy network)
-#   nayak-backend  FastAPI + RAG (internal only)
-#   nayak-db       PostgreSQL     (internal only, data in ./data/postgres)
-#   nayak-qdrant   Qdrant vectors (internal only, data in ./data/qdrant)
+#   nayak-web      React build served by nginx; proxies /api -> backend (public, via proxy network)
+#   nayak-backend  FastAPI + RAG; SQLite database in ./data/app (internal only)
+#   nayak-qdrant   Qdrant vector store (required: the backend connects at startup), ./data/qdrant
 #   nayak-ingest   one-shot knowledge-base loader (profile "ingest", not started by default)
 #
-# Before the first start, replace every CHANGE_ME value below (keep this file private, chmod 600):
-#   POSTGRES_PASSWORD / DATABASE_URL password  ->  openssl rand -hex 24
-#   AUTH_JWT_SECRET                            ->  openssl rand -hex 48
-#   QDRANT_API_KEY (both places)               ->  openssl rand -hex 32
-#   GEMINI_API_KEY / GROQ_API_KEY              ->  your provider keys (at least one)
+# All configuration lives in this file (no .env). Secrets:
+#   - Plain:      set e.g. GROQ_API_KEY: "<value>"
+#   - Encrypted:  leave GROQ_API_KEY empty and set GROQ_API_KEY_ENC: "<Fernet token>".
+#     The backend decrypts *_ENC values at start with the key in ./secrets/nayak.key
+#     (mounted read-only). Create tokens with:  python tools/encrypt-secret.py
+#     Encryption protects the compose file, backups and git only; anyone controlling this
+#     host or the running container can read the key and the decrypted values.
+#   - QDRANT__SERVICE__API_KEY / QDRANT_API_KEY must be the same value; Qdrant itself
+#     cannot decrypt, so this one stays plain (internal network only).
 #
-#   mkdir -p data/postgres data/qdrant
-#   docker run --rm -v "$PWD/data/qdrant:/d" alpine chown 1000:1000 /d       # qdrant runs as uid 1000
+# First start on the server (from this directory, file mode 600):
+#   mkdir -p data/app data/qdrant secrets
+#   docker run --rm -v "$PWD/data:/d" alpine sh -c 'chown 10001:10001 /d/app && chown 1000:1000 /d/qdrant'
+#   (optional, for encrypted secrets) put the Fernet key in secrets/nayak.key, then:
+#   docker run --rm -v "$PWD/secrets:/s" alpine sh -c 'chown 10001:10001 /s/nayak.key && chmod 400 /s/nayak.key'
 #   docker compose up -d
-#   docker compose --profile ingest run --rm nayak-ingest                     # load knowledge base once
+#   docker compose --profile ingest run --rm nayak-ingest        # load the legal knowledge base once
 
 name: nayak
 
 x-backend-env: &backend-env
-  GEMINI_API_KEY: "CHANGE_ME"
-  GROQ_API_KEY: "CHANGE_ME"
+  GEMINI_API_KEY: ""
+  GEMINI_API_KEY_ENC: ""
+  GROQ_API_KEY: ""
+  GROQ_API_KEY_ENC: ""
   AUTH_JWT_SECRET: "CHANGE_ME"
+  AUTH_JWT_SECRET_ENC: ""
   AUTH_JWT_EXPIRY_HOURS: "24"
   AUTH_GUEST_EXPIRY_HOURS: "2"
   AUTH_BCRYPT_ROUNDS: "12"
   CORS_ORIGINS: "https://nayak.opscloud.eu.cc"
   QDRANT_URL: "http://nayak-qdrant:6333"
   QDRANT_API_KEY: "CHANGE_ME"
-  DATABASE_URL: "postgresql+psycopg://nayak:CHANGE_ME@nayak-db:5432/nayak"
+  DATABASE_URL: "sqlite:////app/data/nayak.db"
+  SECRETS_KEY_FILE: "/run/secrets/nayak.key"
+
+x-backend-volumes: &backend-volumes
+  - ./data/app:/app/data
+  - ./secrets:/run/secrets:ro
 
 services:
   nayak-web:
@@ -37,7 +51,8 @@ services:
     container_name: nayak-web
     restart: unless-stopped
     depends_on:
-      - nayak-backend
+      nayak-backend:
+        condition: service_healthy
     read_only: true
     tmpfs:
       - /tmp
@@ -64,11 +79,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *backend-env
+    volumes: *backend-volumes
     depends_on:
-      nayak-db:
-        condition: service_healthy
       nayak-qdrant:
-        condition: service_started
+        condition: service_healthy
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -82,30 +96,6 @@ services:
     labels:
       - traefik.enable=false
 
-  nayak-db:
-    image: postgres:17-alpine
-    container_name: nayak-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: "nayak"
-      POSTGRES_USER: "nayak"
-      POSTGRES_PASSWORD: "CHANGE_ME"
-    volumes:
-      - ./data/postgres:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U nayak -d nayak"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    security_opt:
-      - no-new-privileges:true
-    mem_limit: 256m
-    oom_score_adj: 500
-    networks:
-      - nayak-internal
-    labels:
-      - traefik.enable=false
-
   nayak-qdrant:
     image: qdrant/qdrant:v1.20.3-unprivileged
     container_name: nayak-qdrant
@@ -115,6 +105,11 @@ services:
       QDRANT__TELEMETRY_DISABLED: "true"
     volumes:
       - ./data/qdrant:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -133,10 +128,11 @@ services:
     environment:
       <<: *backend-env
       RUN_MIGRATIONS: "false"
-    entrypoint: []
+    volumes: *backend-volumes
     command: ["python", "-m", "app.vector_db.ingest"]
     depends_on:
-      - nayak-qdrant
+      nayak-qdrant:
+        condition: service_healthy
     security_opt:
       - no-new-privileges:true
     cap_drop:

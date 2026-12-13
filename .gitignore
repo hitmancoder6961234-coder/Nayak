@@ -19,3 +19,6 @@ models/
 plan/
 CLAUDE.md
 memory/
+# Deployment runtime (never commit)
+/secrets/
+/data/

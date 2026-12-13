@@ -26,9 +26,12 @@ COPY alembic.ini ./
 COPY alembic ./alembic
 COPY src ./src
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY docker-secrets.py /usr/local/bin/docker-secrets.py
 
+# /app/data holds the SQLite database (bind-mounted from the host in docker-compose.yml)
 RUN useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin nayak \
- && chmod 0755 /usr/local/bin/docker-entrypoint.sh \
+ && mkdir -p /app/data \
+ && chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/docker-secrets.py \
  && chown -R nayak:nayak /app /opt/fastembed
 
 USER nayak

@@ -1,4 +1,4 @@
-name: Build and push images to GHCR
+name: Build, test and publish images to GHCR
 
 on:
   push:
@@ -9,16 +9,21 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: docker-publish-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+
 jobs:
   build:
-    name: ${{ matrix.image }}
+    name: build ${{ matrix.image }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -44,13 +49,12 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          images: ${{ env.REGISTRY }}/${{ matrix.image }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix=sha-
+            type=sha,prefix=sha-,format=short
             type=ref,event=pr
 
-      - name: Build and push
+      - name: Build and push (commit-SHA tag; "latest" only after the smoke test)
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
@@ -59,3 +63,155 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  smoke-test:
+    name: compose smoke test
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate docker-compose.yml
+        run: docker compose -f docker-compose.yml config -q
+
+      - name: Prepare CI copy of the stack (random secrets, SHA images, encrypted test key)
+        run: |
+          set -euo pipefail
+          TAG="sha-${GITHUB_SHA::7}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          BACKEND="$REGISTRY/nayak-backend:$TAG"
+          docker pull -q "$BACKEND"; docker pull -q "$REGISTRY/nayak-frontend:$TAG"
+          mkdir -p ci/data/app ci/data/qdrant ci/secrets
+          docker run --rm "$BACKEND" python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())" > ci/secrets/nayak.key
+          # a dummy (non-working) provider key, encrypted, to exercise runtime decryption
+          TOKEN=$(docker run --rm -v "$PWD/ci/secrets:/s:ro" "$BACKEND" python -c "from cryptography.fernet import Fernet;print(Fernet(open('/s/nayak.key','rb').read().strip()).encrypt(b'ci-dummy-not-a-real-key').decode())")
+          python3 - "$TAG" "$TOKEN" "$(openssl rand -hex 32)" <<'PY'
+          import sys
+          tag, token, secret = sys.argv[1:]
+          s = open("docker-compose.yml").read()
+          s = s.replace(":latest", ":" + tag).replace('"CHANGE_ME"', '"' + secret + '"')
+          s = s.replace('GEMINI_API_KEY_ENC: ""', 'GEMINI_API_KEY_ENC: "' + token + '"')
+          s = s.replace('CORS_ORIGINS: "https://nayak.opscloud.eu.cc"', 'CORS_ORIGINS: "http://nayak-web:8080"')
+          open("ci/docker-compose.yml", "w").write(s)
+          PY
+          docker run --rm -v "$PWD/ci:/d" alpine sh -c 'chown 10001:10001 /d/data/app /d/secrets/nayak.key && chmod 400 /d/secrets/nayak.key && chown 1000:1000 /d/data/qdrant'
+          docker network create proxy
+
+      - name: Start stack
+        working-directory: ci
+        run: |
+          set -euo pipefail
+          docker compose up -d
+          for i in $(seq 1 60); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' nayak-web 2>/dev/null || echo starting)
+            [ "$s" = healthy ] && break; sleep 5
+          done
+          docker compose ps
+          [ "$(docker inspect -f '{{.State.Health.Status}}' nayak-web)" = healthy ]
+
+      - name: API smoke test through nginx (same path Traefik/Cloudflare use)
+        run: |
+          set -euo pipefail
+          cat > ci/smoke.py <<'PY'
+          import json, sys, urllib.request, urllib.error
+          BASE = "http://nayak-web:8080"
+          ok = True
+          def req(method, path, body=None, token=None):
+              data = json.dumps(body).encode() if body is not None else None
+              r = urllib.request.Request(BASE + path, data=data, method=method)
+              if data is not None: r.add_header("Content-Type", "application/json")
+              if token: r.add_header("Authorization", "Bearer " + token)
+              try:
+                  with urllib.request.urlopen(r, timeout=120) as resp:
+                      return resp.status, resp.read().decode()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode()
+          def check(name, cond, detail=""):
+              global ok
+              print(("PASS " if cond else "FAIL ") + name + (" | " + detail if detail else ""))
+              ok = ok and cond
+          mode = sys.argv[1] if len(sys.argv) > 1 else "full"
+          creds = {"username": "ci_user", "password": "ci-pass-12345", "email": "ci-user@nayak-ci.org"}
+          if mode == "full":
+              s, b = req("GET", "/healthz"); check("frontend /healthz", s == 200, str(s))
+              s, b = req("GET", "/"); check("frontend index.html", s == 200 and 'id="root"' in b, str(s))
+              s, b = req("GET", "/docs"); check("backend API docs not exposed via web", "swagger" not in b.lower(), str(s))
+              s, b = req("POST", "/api/auth/guest-login"); check("guest login", s == 200, str(s))
+              guest = json.loads(b)["token"] if s == 200 else None
+              s, b = req("POST", "/api/auth/register", creds); check("register", s == 200, str(s) + " " + b[:120])
+              s, b = req("POST", "/api/auth/login", {"username": creds["username"], "password": creds["password"]})
+              check("login", s == 200, str(s)); user = json.loads(b)["token"] if s == 200 else None
+              s, b = req("GET", "/api/auth/verify?token=" + (user or "")); check("verify token (query form)", s == 200, str(s))
+              s, b = req("POST", "/api/session", token=user); check("create chat session", s == 200, str(s))
+              sid = json.loads(b).get("session_id") if s == 200 else None
+              s, b = req("POST", "/api/command", {"text": "What is PM-KISAN?", "session_id": sid}, token=user)
+              check("chat command round-trip (no real AI key in CI)", s == 200 and "response" in b, str(s) + " " + b[:160])
+              s, b = req("GET", "/api/history?session_id=" + str(sid), token=user); check("chat history endpoint", s == 200, str(s))
+              g = {"title": "CI grievance", "category": "Test", "description": "Created by the CI smoke test."}
+              s, b = req("POST", "/api/grievances", g, token=user); check("create grievance", s == 200, str(s))
+              s, b = req("POST", "/api/grievances", g, token=guest); check("guest blocked from grievances", s == 403, str(s))
+          s, b = req("POST", "/api/auth/login", {"username": creds["username"], "password": creds["password"]})
+          check("login (" + mode + ")", s == 200, str(s)); user = json.loads(b)["token"] if s == 200 else None
+          s, b = req("GET", "/api/grievances", token=user)
+          check("grievance persisted (" + mode + ")", s == 200 and "CI grievance" in b, str(s))
+          sys.exit(0 if ok else 1)
+          PY
+          docker run --rm --network proxy -v "$PWD/ci:/ci:ro" python:3.13-slim python /ci/smoke.py full
+
+      - name: Persistence after backend restart + secrets decryption check
+        working-directory: ci
+        run: |
+          set -euo pipefail
+          docker compose restart nayak-backend
+          for i in $(seq 1 40); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' nayak-backend)" = healthy ] && break; sleep 5
+          done
+          docker run --rm --network proxy -v "$PWD:/ci:ro" python:3.13-slim python /ci/smoke.py after-restart
+          ls -la data/app
+          docker compose logs nayak-backend | grep -q "decrypted 1 variable(s): GEMINI_API_KEY"
+          if docker compose logs nayak-backend | grep -q "ci-dummy-not-a-real-key"; then echo "plaintext secret leaked to logs"; exit 1; fi
+          echo "PASS runtime decryption logged by name only"
+
+      - name: Logs on failure
+        if: failure()
+        working-directory: ci
+        run: docker compose logs --no-color --tail=200 || true
+
+      - name: Stop stack
+        if: always()
+        working-directory: ci
+        run: docker compose down -v || true
+
+  promote:
+    name: tag latest
+    needs: smoke-test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Point "latest" at the tested SHA images
+        run: |
+          set -euo pipefail
+          TAG="sha-${GITHUB_SHA::7}"
+          for img in nayak-backend nayak-frontend; do
+            docker buildx imagetools create -t "$REGISTRY/$img:latest" "$REGISTRY/$img:$TAG"
+          done

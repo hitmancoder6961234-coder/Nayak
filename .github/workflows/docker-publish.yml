@@ -186,7 +186,9 @@ jobs:
       - name: Logs on failure
         if: failure()
         working-directory: ci
-        run: docker compose logs --no-color --tail=200 || true
+        run: |
+          for c in nayak-backend nayak-qdrant nayak-web; do docker inspect -f "$c exit={{.State.ExitCode}} oomkilled={{.State.OOMKilled}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{end}}" $c || true; done
+          docker compose logs --no-color --tail=200 || true
 
       - name: Stop stack
         if: always()

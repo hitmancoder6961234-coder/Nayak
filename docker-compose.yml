@@ -87,8 +87,8 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    mem_limit: 1g
-    memswap_limit: 1g
+    mem_limit: 2g          # the app loads the embedding model twice (ProcessCommands.py:12,14)
+    memswap_limit: 2g
     oom_score_adj: 500
     networks:
       - nayak-internal
@@ -137,8 +137,8 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    mem_limit: 1g
-    memswap_limit: 1g
+    mem_limit: 2g          # the app loads the embedding model twice (ProcessCommands.py:12,14)
+    memswap_limit: 2g
     oom_score_adj: 800
     networks:
       - nayak-internal

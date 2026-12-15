@@ -11,8 +11,6 @@ from app.vector_db import QdrantService
 
 vector_db = QdrantService()
 
-vector_db = QdrantService()
-
 
 def retrieve_legal_context(user_query: str, limit: int = 4) -> str:
     """Queries Qdrant and formats clean context blocks for the LLM."""

@@ -201,8 +201,9 @@ jobs:
           done
           docker run --rm --network proxy -v "$PWD:/ci:ro" python:3.13-slim python /ci/smoke.py after-restart
           ls -la data/app
-          docker compose logs nayak-backend | grep -q "decrypted 1 variable(s): GEMINI_API_KEY"
-          if docker compose logs nayak-backend | grep -q "ci-dummy-not-a-real-key"; then echo "plaintext secret leaked to logs"; exit 1; fi
+          docker compose logs nayak-backend > backend.log 2>&1
+          grep -q "decrypted 1 variable(s): GEMINI_API_KEY" backend.log
+          if grep -q "ci-dummy-not-a-real-key" backend.log; then echo "plaintext secret leaked to logs"; exit 1; fi
           echo "PASS runtime decryption logged by name only"
 
       - name: Logs on failure

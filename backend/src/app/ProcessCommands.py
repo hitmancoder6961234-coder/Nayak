@@ -57,7 +57,7 @@ User Question: {command}"""
     return f"{command}\n\nNote: {detail_guideline}"
 
 
-def processCommand(command: str, session_id: str | None = None) -> str:
+def processCommand(command: str, session_id: str | None = None, document_context: str = "") -> str:
     print(f"[Command]: {command}")
     
     # Handle conversation reset keywords
@@ -70,6 +70,8 @@ def processCommand(command: str, session_id: str | None = None) -> str:
 
     # 2. Retrieve relevant context from vector database
     legal_context = retrieve_legal_context(command, limit=5)
+    if document_context:
+        legal_context = f"{document_context}\n\n{legal_context}" if legal_context else document_context
     
 
     # 3. Format the prompt with XML context delimiters

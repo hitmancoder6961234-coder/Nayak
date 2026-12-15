@@ -137,6 +137,18 @@ jobs:
                       return resp.status, resp.read().decode()
               except urllib.error.HTTPError as e:
                   return e.code, e.read().decode()
+          def upload(filename, content, token=None):
+              boundary = "ci-boundary-7f3a"
+              body = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename
+                      + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() + content + ("\r\n--" + boundary + "--\r\n").encode()
+              r = urllib.request.Request(BASE + "/api/documents", data=body, method="POST")
+              r.add_header("Content-Type", "multipart/form-data; boundary=" + boundary)
+              if token: r.add_header("Authorization", "Bearer " + token)
+              try:
+                  with urllib.request.urlopen(r, timeout=120) as resp:
+                      return resp.status, resp.read().decode()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode()
           def check(name, cond, detail=""):
               global ok
               print(("PASS " if cond else "FAIL ") + name + (" | " + detail if detail else ""))
@@ -161,10 +173,20 @@ jobs:
               g = {"title": "CI grievance", "category": "Test", "description": "Created by the CI smoke test."}
               s, b = req("POST", "/api/grievances", g, token=user); check("create grievance", s == 200, str(s))
               s, b = req("POST", "/api/grievances", g, token=guest); check("guest blocked from grievances", s == 403, str(s))
+              s, b = upload("ci-lease.txt", b"Lease clause 9: the security deposit is refundable within 30 days.", token=user)
+              check("upload document (txt)", s == 200 and "ci-lease.txt" in b, str(s) + " " + b[:160])
+              s, b = upload("ci-photo.png", b"not really a png", token=user); check("unsupported type rejected", s == 415, str(s))
+              s, b = upload("ci-guest.txt", b"guest text", token=guest); check("guest blocked from uploads", s == 403, str(s))
+              s, b = req("GET", "/api/documents", token=user)
+              check("list documents", s == 200 and "ci-lease.txt" in b and "ci-photo.png" not in b, str(s) + " " + b[:160])
+              s, b = req("POST", "/api/command", {"text": "What does my document say about the deposit?", "session_id": sid}, token=user)
+              check("chat with uploaded document", s == 200 and "response" in b, str(s) + " " + b[:160])
           s, b = req("POST", "/api/auth/login", {"username": creds["username"], "password": creds["password"]})
           check("login (" + mode + ")", s == 200, str(s)); user = json.loads(b)["token"] if s == 200 else None
           s, b = req("GET", "/api/grievances", token=user)
           check("grievance persisted (" + mode + ")", s == 200 and "CI grievance" in b, str(s))
+          s, b = req("GET", "/api/documents", token=user)
+          check("document persisted (" + mode + ")", s == 200 and "ci-lease.txt" in b, str(s))
           sys.exit(0 if ok else 1)
           PY
           docker run --rm --network proxy -v "$PWD/ci:/ci:ro" python:3.13-slim python /ci/smoke.py full

@@ -2,6 +2,7 @@ import os
 from datetime import datetime
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
@@ -9,8 +10,9 @@ from sqlalchemy.orm import Session
 
 from app.Ai import create_chat_session, groq_client, load_history
 from app.ProcessCommands import processCommand
-from app.models import Grievance, Session as ChatSession
+from app.models import Document, Grievance, Session as ChatSession
 from app.models import User, get_db
+from app.services import documents as documents_service
 from app.services.auth import (
     authenticate_user,
     create_guest_user,
@@ -219,8 +221,20 @@ async def post_command(payload: CommandRequest, user: User = Depends(get_current
     else:
         session_id = create_chat_session(user_id=str(user.id))
 
+    latest_document = (
+        db.query(Document)
+        .filter(Document.user_id == user.id)
+        .order_by(Document.uploaded_at.desc())
+        .first()
+    )
+    document_context = (
+        documents_service.document_context(latest_document.filename, latest_document.extracted_text or "")
+        if latest_document
+        else ""
+    )
+
     return {
-        "response": processCommand(text, session_id=session_id) or "Done.",
+        "response": processCommand(text, session_id=session_id, document_context=document_context) or "Done.",
         "session_id": session_id,
     }
 
@@ -235,9 +249,78 @@ async def create_session(user: User = Depends(get_current_user)):
     return {"session_id": create_chat_session(str(user.id))}
 
 
-@app.post("/upload-document")
-async def upload_document(file: UploadFile, user: User = Depends(get_current_user)):
-    raise HTTPException(status_code=501, detail="Document upload is not implemented")
+def get_document_user(user: User = Depends(get_current_user)) -> User:
+    if user.user_type == "guest":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please sign in with a registered account to upload documents",
+        )
+    return user
+
+
+def document_item(document: Document) -> dict:
+    return {
+        "id": document.doc_id,
+        "name": document.filename,
+        "size": documents_service.human_size(document.file_size_bytes or 0),
+        "file_type": document.file_type,
+        "uploaded_at": document.uploaded_at.isoformat() + "Z",
+    }
+
+
+@app.get("/api/documents")
+async def list_documents(user: User = Depends(get_document_user), db: Session = Depends(get_db)):
+    rows = (
+        db.query(Document)
+        .filter(Document.user_id == user.id)
+        .order_by(Document.uploaded_at.desc())
+        .all()
+    )
+    return {"documents": [document_item(row) for row in rows]}
+
+
+@app.post("/api/documents")
+async def upload_document(
+    file: UploadFile = File(...),
+    user: User = Depends(get_document_user),
+    db: Session = Depends(get_db),
+):
+    filename = documents_service.clean_filename(file.filename)
+    if documents_service.file_extension(filename) not in documents_service.SUPPORTED_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail="This file type isn't supported yet. Please upload a PDF, DOCX, TXT or CSV file.",
+        )
+    if db.query(Document).filter(Document.user_id == user.id).count() >= documents_service.MAX_DOCUMENTS_PER_USER:
+        raise HTTPException(
+            status_code=400,
+            detail=f"You can keep up to {documents_service.MAX_DOCUMENTS_PER_USER} documents.",
+        )
+
+    data = await file.read(documents_service.MAX_UPLOAD_BYTES + 1)
+    if len(data) > documents_service.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File is too large. The limit is 10 MB.")
+    if not data:
+        raise HTTPException(status_code=400, detail="The file is empty.")
+
+    try:
+        text = await run_in_threadpool(documents_service.extract_text, filename, data)
+    except documents_service.DocumentError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    document = Document(
+        user_id=user.id,
+        filename=filename,
+        file_path="db:extracted-text-only",
+        file_size_bytes=len(data),
+        content_hash=documents_service.content_hash(data),
+        file_type=documents_service.file_extension(filename),
+        extracted_text=text,
+    )
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+    return document_item(document)
 
 
 @app.post("/api/auth/login", response_model=LoginResponse)

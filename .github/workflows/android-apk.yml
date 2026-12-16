@@ -65,7 +65,10 @@ jobs:
 
       - name: Render logo PNGs from SVG
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin fonts-dejavu-core >/dev/null
+          # a broken third-party apt source on the runner must not stop the build
+          sudo apt-get update -qq || echo "apt update had errors; continuing"
+          sudo apt-get install -y -qq librsvg2-bin fonts-dejavu-core >/dev/null
+          command -v rsvg-convert
           cd assets
           rsvg-convert -w 1024 -h 1024 logo.svg            -o icon-only.png
           rsvg-convert -w 1024 -h 1024 icon-foreground.svg -o icon-foreground.png

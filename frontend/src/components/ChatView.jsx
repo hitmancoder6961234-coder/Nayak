@@ -190,7 +190,7 @@ export default function ChatView({
     ]
 
     return (
-      <div className="relative flex flex-1 items-center justify-center overflow-hidden px-6 py-10">
+      <div className="relative flex flex-1 items-start justify-center overflow-y-auto px-4 pb-8 pt-16 sm:items-center sm:px-6 sm:py-10">
         {/* Ambient background */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-accent/5 blur-3xl" />
@@ -227,7 +227,7 @@ export default function ChatView({
             {t('voiceTagline')}
           </p>
 
-          <h2 className="mt-3 font-display text-3xl font-semibold text-ink">
+          <h2 className="mt-3 font-display text-2xl font-semibold text-ink sm:text-3xl">
             {t('askLegalQuestion')}
           </h2>
 
@@ -403,7 +403,7 @@ export default function ChatView({
 
       {/* Messages */}
       <div
-        className={`scroll-thin relative z-10 flex h-full flex-1 flex-col space-y-4 overflow-y-auto px-6 py-6 ${
+        className={`scroll-thin relative z-10 flex h-full flex-1 flex-col space-y-4 overflow-y-auto px-3 pb-6 pt-16 sm:px-6 ${
           micOn ? 'pt-[380px]' : ''
         }`}
       >

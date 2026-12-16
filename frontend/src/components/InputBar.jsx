@@ -42,7 +42,7 @@ export default function InputBar({
   }
 
   return (
-    <div className="border-t border-line bg-panel px-4 py-3">
+    <div className="border-t border-line bg-panel px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4">
       {uploadError && (
         <div className="mb-2 flex items-center justify-between rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
           <span>{uploadError}</span>
@@ -100,7 +100,7 @@ export default function InputBar({
           onChange={(e) => setValue(e.target.value)}
           placeholder={disabled ? t('processing') : t('askPlaceholder')}
           disabled={disabled}
-          className="chat-input flex-1 rounded-full border border-line bg-panel-hi px-4 py-2.5 text-sm text-ink placeholder:text-mist focus-visible:outline-cyan disabled:opacity-50"
+          className="chat-input min-w-0 flex-1 rounded-full border border-line bg-panel-hi px-4 py-2.5 text-sm text-ink placeholder:text-mist focus-visible:outline-cyan disabled:opacity-50"
         />
 
         <label className="sr-only" htmlFor="input-language">{t('language')}</label>
@@ -111,7 +111,7 @@ export default function InputBar({
           aria-label={t('language')}
           title={t('chooseVoiceLanguage')}
           translate="no"
-          className="notranslate max-w-28 rounded-lg border border-line bg-panel-hi px-2 py-2.5 text-xs text-ink outline-none focus:border-cyan"
+          className="notranslate hidden max-w-28 rounded-lg border sm:block border-line bg-panel-hi px-2 py-2.5 text-xs text-ink outline-none focus:border-cyan"
         >
           {languages.map((item) => (
             <option key={item.code} value={item.code}>

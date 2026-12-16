@@ -20,6 +20,7 @@ import {
   Download,
   LogOut,
   Menu,
+  MoreVertical,
   Smartphone,
   Moon,
   ShieldAlert,
@@ -137,6 +138,12 @@ export default function App() {
   const [documentsLoading, setDocumentsLoading] = useState(false)
   const [documentsError, setDocumentsError] = useState(null)
 
+  // Mobile: the sidebar is a slide-in drawer opened from the top-left button
+  const [showSidebar, setShowSidebar] = useState(false)
+  const withCloseSidebar = (fn) => (...args) => {
+    setShowSidebar(false)
+    return fn?.(...args)
+  }
   const [showHeaderMenu, setShowHeaderMenu] =
     useState(false)
 
@@ -970,27 +977,43 @@ export default function App() {
   }
 
   return (
-    <div className="relative flex h-screen w-screen overflow-hidden bg-void font-body text-ink">
+    <div className="relative flex h-dvh w-screen overflow-hidden bg-void font-body text-ink">
       <GoogleTranslate language={language} />
 
-      <Sidebar
-        sessions={chatSessions}
-        activeSessionId={sessionId}
-        onNewChat={handleNewChat}
-        onSelectChat={loadChatSession}
-        onSchemes={() =>
-          setShowScheme(true)
-        }
-        schemeActive={showScheme}
-        backendOnline={backendOnline}
-        onProfile={() =>
-          setShowProfile(true)
-        }
-        onVoiceAssistant={
-          handleVoiceAssistant
-        }
-        onDocuments={handleDocuments}
-      />
+      {/* Mobile drawer backdrop */}
+      {showSidebar && (
+        <div
+          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[1px] md:hidden"
+          onClick={() => setShowSidebar(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar: always visible from md (tablet/desktop); slide-in drawer on phones */}
+      <div
+        className={`fixed inset-y-0 left-0 z-50 h-full max-w-[85vw] shadow-2xl transition-transform duration-200 md:static md:z-auto md:max-w-none md:translate-x-0 md:shadow-none ${
+          showSidebar ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <Sidebar
+          sessions={chatSessions}
+          activeSessionId={sessionId}
+          onNewChat={withCloseSidebar(handleNewChat)}
+          onSelectChat={withCloseSidebar(loadChatSession)}
+          onSchemes={withCloseSidebar(() =>
+            setShowScheme(true)
+          )}
+          schemeActive={showScheme}
+          backendOnline={backendOnline}
+          onProfile={withCloseSidebar(() =>
+            setShowProfile(true)
+          )}
+          onVoiceAssistant={withCloseSidebar(
+            handleVoiceAssistant
+          )}
+          onDocuments={withCloseSidebar(handleDocuments)}
+        />
+      </div>
 
       {showProfile && (
         <Profile
@@ -1034,7 +1057,17 @@ export default function App() {
           className="watermark-illustration pointer-events-none absolute inset-0 z-0 h-full w-full object-contain opacity-[0.16] sm:opacity-[0.2] dark:opacity-[0.08]"
         />
 
-        <div className="absolute right-4 top-4 z-20 flex items-center justify-end gap-2">
+        {/* Mobile: open the sidebar drawer */}
+        <button
+          type="button"
+          aria-label={t('openMenu')}
+          onClick={() => setShowSidebar(true)}
+          className="absolute left-3 top-3 z-20 rounded-lg border border-line bg-panel/80 p-2 text-mist backdrop-blur transition hover:bg-panel-hi hover:text-ink md:hidden"
+        >
+          <Menu size={18} />
+        </button>
+
+        <div className="absolute right-3 top-3 z-20 flex items-center justify-end gap-2 md:right-4 md:top-4">
 
           {!IS_NATIVE_APP && (
             <a
@@ -1061,11 +1094,11 @@ export default function App() {
               }
               className="menu rounded-lg border border-line p-2 text-mist transition hover:bg-panel-hi hover:text-ink"
             >
-              <Menu size={18} />
+              <MoreVertical size={18} />
             </button>
 
             {showHeaderMenu && (
-              <div className="header-menu absolute right-0 top-[calc(100%+0.65rem)] z-40 w-64 overflow-hidden rounded-2xl border border-line bg-panel p-1.5 shadow-xl">
+              <div className="header-menu absolute right-0 top-[calc(100%+0.65rem)] z-40 w-64 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-2xl border border-line bg-panel p-1.5 shadow-xl">
 
                 <div className="border-b border-line px-3 pb-2.5 pt-2">
                   <p className="text-sm font-semibold text-ink">

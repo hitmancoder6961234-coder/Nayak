@@ -21,6 +21,8 @@ concurrency:
 
 env:
   API_BASE: https://nayak.opscloud.eu.cc
+  # SHA-256 of the permanent Nayak signing certificate (public value, used to check signing)
+  NAYAK_CERT_SHA256: e87411331ba214c546d3ce07f76aca8667542567bee2041b0bb3c03a5117b05d
 
 jobs:
   apk:
@@ -93,17 +95,39 @@ jobs:
       - name: Sync web build into the app
         run: npx cap sync android
 
-      - name: Build APK
+      - name: Build signed release APK (permanent Nayak key)
+        working-directory: frontend/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "Android signing secrets are missing; refusing to build an app with a throwaway key"; exit 1
+          fi
+          keystore="$RUNNER_TEMP/nayak-release.p12"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease \
+            -Pandroid.injected.signing.store.file="$keystore" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD"
+          rm -f "$keystore"
+
+      - name: Verify the APK is signed with the Nayak key
         working-directory: frontend/android
         run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$apksigner" verify --print-certs "$apk" | tee ../../signing.txt
+          grep -qi "SHA-256 digest: $NAYAK_CERT_SHA256" ../../signing.txt || { echo "APK is not signed with the Nayak key"; exit 1; }
 
       - name: Name and checksum the APK
         run: |
           mkdir -p ../out
-          cp android/app/build/outputs/apk/debug/app-debug.apk "../out/Nayak-${APP_VERSION}.apk"
-          cp android/app/build/outputs/apk/debug/app-debug.apk ../out/Nayak.apk
+          cp android/app/build/outputs/apk/release/app-release.apk "../out/Nayak-${APP_VERSION}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk ../out/Nayak.apk
           cd ../out && sha256sum *.apk | tee SHA256SUMS && ls -la
 
       - uses: actions/upload-artifact@v4
@@ -121,7 +145,7 @@ jobs:
           gh release view android-latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create android-latest -R "$GITHUB_REPOSITORY" --prerelease \
               --title "Nayak Android app (latest build)" \
-              --notes "Latest Nayak Android app, built automatically from main. Install Nayak.apk on an Android phone (allow installs from this source)."
+              --notes "Latest Nayak Android app, built automatically from main. Install Nayak.apk on an Android phone (allow installs from this source). Signed with the permanent Nayak key, so new versions install over old ones."
           gh release upload android-latest Nayak.apk SHA256SUMS -R "$GITHUB_REPOSITORY" --clobber
           gh release edit android-latest -R "$GITHUB_REPOSITORY" \
-            --notes "Latest Nayak Android app (version ${APP_VERSION}, commit ${GITHUB_SHA::7}). Install Nayak.apk on an Android phone (allow installs from this source). Chats, documents and grievances are saved on the phone."
+            --notes "Latest Nayak Android app (version ${APP_VERSION}, commit ${GITHUB_SHA::7}). Install Nayak.apk on an Android phone (allow installs from this source). Signed with the permanent Nayak key, so new versions install over old ones. Chats, documents and grievances are saved on the phone."

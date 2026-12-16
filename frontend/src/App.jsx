@@ -13,12 +13,14 @@ import Login from './components/Login.jsx'
 import GoogleTranslate from './components/GoogleTranslate.jsx'
 import DocumentModal from './components/Document.jsx'
 import { api } from './lib/api.js'
+import { APP_DOWNLOAD_URL, IS_NATIVE_APP } from './lib/appInfo.js'
 import bgIllustration from './assets/bg.png'
 
 import {
   Download,
   LogOut,
   Menu,
+  Smartphone,
   Moon,
   ShieldAlert,
   Sun,
@@ -1034,6 +1036,20 @@ export default function App() {
 
         <div className="absolute right-4 top-4 z-20 flex items-center justify-end gap-2">
 
+          {!IS_NATIVE_APP && (
+            <a
+              href={APP_DOWNLOAD_URL}
+              download
+              rel="noopener"
+              title={t('installOnPhone')}
+              aria-label={t('downloadApp')}
+              className="flex items-center gap-2 rounded-lg border border-gold/40 bg-gold/10 px-3 py-2 text-sm font-medium text-ink transition hover:bg-gold/20"
+            >
+              <Smartphone size={16} className="text-gold" />
+              <span className="hidden sm:inline">{t('getApp')}</span>
+            </a>
+          )}
+
           <div className="relative">
 
             <button
@@ -1133,6 +1149,30 @@ export default function App() {
                     </small>
                   </span>
                 </button>
+
+                {!IS_NATIVE_APP && (
+                  <a
+                    href={APP_DOWNLOAD_URL}
+                    download
+                    rel="noopener"
+                    onClick={() => setShowHeaderMenu(false)}
+                    className="header-menu-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-ink transition"
+                  >
+                    <span className="menu-icon bg-gold/15 text-gold">
+                      <Smartphone size={16} />
+                    </span>
+
+                    <span>
+                      <b className="font-medium">
+                        {t('downloadApp')}
+                      </b>
+
+                      <small className="block text-xs text-mist">
+                        {t('installOnPhone')}
+                      </small>
+                    </span>
+                  </a>
+                )}
 
                 <button
                   onClick={() => {

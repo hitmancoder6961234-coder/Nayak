@@ -5,11 +5,11 @@ import {
   MessageSquare,
   Circle,
   Landmark,
-  Scale,
   User,
   FileText,
   Mic,
 } from 'lucide-react'
+import nayakLogo from '../assets/nayak-logo.svg'
 
 export default function Sidebar({
   sessions = [],
@@ -29,10 +29,7 @@ export default function Sidebar({
     <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-panel">
       <div className="px-5 pb-2 pt-5">
         <div className="flex items-center gap-3">
-          <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-gold/20 bg-gold/5">
-            <div className="absolute inset-0 rounded-xl bg-gold/5 blur-md" />
-            <Scale size={27} strokeWidth={1.5} className="relative text-gold" />
-          </div>
+          <img src={nayakLogo} alt="Nayak logo" className="h-11 w-11 shrink-0 rounded-xl shadow-sm" />
           <div className="leading-none">
             <h1 className="font-display text-[19px] font-semibold tracking-[0.08em] text-ink">
               NAYAK

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2732 2732" width="2732" height="2732">
+  <rect width="2732" height="2732" fill="#0e1340"/>
+  <g transform="translate(1366 1180) scale(0.85) translate(-512 -518)">
+  <defs>
+    <linearGradient id="shieldFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3480"/>
+      <stop offset="1" stop-color="#151b52"/>
+    </linearGradient>
+    <linearGradient id="bronze" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e2b07a"/>
+      <stop offset="0.55" stop-color="#b87d4b"/>
+      <stop offset="1" stop-color="#8f5d34"/>
+    </linearGradient>
+  </defs>
+  <!-- shield -->
+  <path d="M512 150 L790 246 C796 248 800 254 800 260 V500 C800 690 682 818 520 887 C515 889 509 889 504 887 C342 818 224 690 224 500 V260 C224 254 228 248 234 246 Z"
+        fill="url(#shieldFill)" stroke="url(#bronze)" stroke-width="30" stroke-linejoin="round"/>
+  <path d="M512 206 L748 288 V500 C748 660 650 772 512 834 C374 772 276 660 276 500 V288 Z"
+        fill="none" stroke="#e2b07a" stroke-opacity="0.35" stroke-width="6"/>
+  <!-- N -->
+  <path d="M392 640 V350 H450 L574 545 V350 H632 V640 H574 L450 445 V640 Z" fill="url(#bronze)"/>
+  <!-- small scale of justice -->
+  <g stroke="#f3e7d3" stroke-width="9" stroke-linecap="round" fill="none">
+    <line x1="512" y1="676" x2="512" y2="772"/>
+    <line x1="446" y1="700" x2="578" y2="700"/>
+    <line x1="484" y1="776" x2="540" y2="776"/>
+    <line x1="446" y1="700" x2="428" y2="740"/>
+    <line x1="446" y1="700" x2="464" y2="740"/>
+    <line x1="578" y1="700" x2="560" y2="740"/>
+    <line x1="578" y1="700" x2="596" y2="740"/>
+  </g>
+  <path d="M422 740 H470 Q446 764 422 740 Z M554 740 H602 Q578 764 554 740 Z" fill="#f3e7d3"/>
+  <circle cx="512" cy="672" r="9" fill="#f3e7d3"/>
+  </g>
+  <text x="1366" y="1800" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="190" letter-spacing="38" fill="#e2b07a">NAYAK</text>
+  <text x="1366" y="1920" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="78" letter-spacing="6" fill="#f3e7d3" fill-opacity="0.8">Legal Assistant</text>
+</svg>

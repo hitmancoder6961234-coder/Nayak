@@ -192,10 +192,14 @@ def ask_ai(
     force_model: str | None = None,
     session_id: str | None = None,
     user_content: str | None = None,
+    history: list[dict[str, str]] | None = None,
 ):
-    if not session_id:
-        session_id = create_chat_session()
-    history = load_history(session_id)
+    # history given = stateless call: the device keeps the conversation, nothing is saved here
+    stateless = history is not None
+    if not stateless:
+        if not session_id:
+            session_id = create_chat_session()
+        history = load_history(session_id)
 
     # Unified legal system prompt across all model providers
     messages = [{"role": "system", "content": LEGAL_SYSTEM_PROMPT}]
@@ -241,7 +245,8 @@ def ask_ai(
         return "Sorry, all AI services are currently unavailable."
 
     # Save clean user command rather than the full XML context block to message history
-    save_messages(session_id, user_content or prompt, response_text)
+    if not stateless:
+        save_messages(session_id, user_content or prompt, response_text)
 
     return response_text
 

@@ -1,5 +1,6 @@
 import os
 from datetime import datetime
+from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
@@ -9,7 +10,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from app.Ai import create_chat_session, groq_client, load_history
-from app.ProcessCommands import processCommand
+from app.ProcessCommands import answerStateless, processCommand
 from app.models import Document, Grievance, Session as ChatSession
 from app.models import User, get_db
 from app.services import documents as documents_service
@@ -39,6 +40,7 @@ app.add_middleware(
 )
 
 bearer = HTTPBearer()
+optional_bearer = HTTPBearer(auto_error=False)
 
 
 class NewLoginRequest(BaseModel):
@@ -63,6 +65,22 @@ class LoginResponse(BaseModel):
 class CommandRequest(BaseModel):
     text: str = Field(min_length=1)
     session_id: str | None = None
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=20_000)
+
+
+class ChatDocument(BaseModel):
+    name: str = Field(default="document", max_length=200)
+    text: str = Field(max_length=documents_service.MAX_STORED_CHARS)
+
+
+class StatelessChatRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=10_000)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40)
+    document: ChatDocument | None = None
 
 
 class GrievanceRequest(BaseModel):
@@ -239,6 +257,50 @@ async def post_command(payload: CommandRequest, user: User = Depends(get_current
     }
 
 
+@app.post("/api/chat")
+async def post_stateless_chat(payload: StatelessChatRequest, user: User = Depends(get_current_user)):
+    """Device-storage chat: the app sends the recent conversation and (optionally) its
+    latest document; the server answers and stores nothing."""
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Empty command")
+    history = [{"role": turn.role, "content": turn.content} for turn in payload.history[-20:]]
+    document_context = (
+        documents_service.document_context(payload.document.name, payload.document.text)
+        if payload.document and payload.document.text.strip()
+        else ""
+    )
+    response = await run_in_threadpool(answerStateless, text, history, document_context)
+    return {"response": response or "Done."}
+
+
+@app.post("/api/extract")
+async def extract_document(file: UploadFile = File(...), user: User = Depends(get_current_user)):
+    """Device-storage upload: read the text out of a file and return it. Nothing is stored."""
+    filename = documents_service.clean_filename(file.filename)
+    if documents_service.file_extension(filename) not in documents_service.SUPPORTED_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail="This file type isn't supported yet. Please upload a PDF, DOCX, TXT or CSV file.",
+        )
+    data = await file.read(documents_service.MAX_UPLOAD_BYTES + 1)
+    if len(data) > documents_service.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File is too large. The limit is 10 MB.")
+    if not data:
+        raise HTTPException(status_code=400, detail="The file is empty.")
+    try:
+        text = await run_in_threadpool(documents_service.extract_text, filename, data)
+    except documents_service.DocumentError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return {
+        "name": filename,
+        "size": documents_service.human_size(len(data)),
+        "size_bytes": len(data),
+        "file_type": documents_service.file_extension(filename),
+        "text": text,
+    }
+
+
 @app.post("/api/new-chat")
 async def new_chat(user: User = Depends(get_current_user)):
     return {"ok": True, "session_id": create_chat_session(str(user.id))}
@@ -346,8 +408,13 @@ async def guest_login(db: Session = Depends(get_db)):
 
 
 @app.get("/api/auth/verify")
-async def verify(token: str, db: Session = Depends(get_db)):
-    payload = verify_token(token)
+async def verify(
+    token: str | None = None,
+    credentials: HTTPAuthorizationCredentials | None = Depends(optional_bearer),
+    db: Session = Depends(get_db),
+):
+    token = token or (credentials.credentials if credentials else None)
+    payload = verify_token(token) if token else None
     user_id = payload.get("user_id") if payload else None
     user = get_user(db, user_id) if user_id else None
     if not user or not user.is_active:

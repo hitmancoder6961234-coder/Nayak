@@ -3,3 +3,6 @@ dist
 .env
 .DS_Store
 *.local
+
+# Android project is generated in CI (npx cap add android)
+/android/

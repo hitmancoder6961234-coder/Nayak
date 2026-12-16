@@ -137,11 +137,11 @@ jobs:
                       return resp.status, resp.read().decode()
               except urllib.error.HTTPError as e:
                   return e.code, e.read().decode()
-          def upload(filename, content, token=None):
+          def upload(filename, content, token=None, path="/api/documents"):
               boundary = "ci-boundary-7f3a"
               body = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename
                       + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() + content + ("\r\n--" + boundary + "--\r\n").encode()
-              r = urllib.request.Request(BASE + "/api/documents", data=body, method="POST")
+              r = urllib.request.Request(BASE + path, data=body, method="POST")
               r.add_header("Content-Type", "multipart/form-data; boundary=" + boundary)
               if token: r.add_header("Authorization", "Bearer " + token)
               try:
@@ -181,6 +181,23 @@ jobs:
               check("list documents", s == 200 and "ci-lease.txt" in b and "ci-photo.png" not in b, str(s) + " " + b[:160])
               s, b = req("POST", "/api/command", {"text": "What does my document say about the deposit?", "session_id": sid}, token=user)
               check("chat with uploaded document", s == 200 and "response" in b, str(s) + " " + b[:160])
+              # device-storage endpoints used by the website + Android app (server stores nothing)
+              s, b = upload("ci-note.txt", b"Tenant note: rent is due on the 5th.", token=guest, path="/api/extract")
+              check("extract text (device storage)", s == 200 and "rent is due" in b, str(s) + " " + b[:160])
+              s, b = upload("ci-photo.png", b"x", token=guest, path="/api/extract"); check("extract rejects png", s == 415, str(s))
+              chat = {"text": "When is rent due?", "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello"}],
+                      "document": {"name": "ci-note.txt", "text": "Tenant note: rent is due on the 5th."}}
+              s, b = req("POST", "/api/chat", chat, token=guest); check("stateless chat", s == 200 and "response" in b, str(s) + " " + b[:160])
+              s, b = req("POST", "/api/chat", {"text": "x", "history": [{"role": "system", "content": "evil"}]}, token=guest)
+              check("stateless chat rejects system role", s == 422, str(s))
+              s, b = req("POST", "/api/chat", {"text": "x"}); check("stateless chat needs login", s in (401, 403), str(s))
+              r = urllib.request.Request(BASE + "/api/auth/verify", method="GET"); r.add_header("Authorization", "Bearer " + (user or ""))
+              with urllib.request.urlopen(r, timeout=30) as resp: check("verify token (header form)", resp.status == 200, str(resp.status))
+              r = urllib.request.Request(BASE + "/api/chat", method="OPTIONS")
+              r.add_header("Origin", "https://localhost"); r.add_header("Access-Control-Request-Method", "POST")
+              r.add_header("Access-Control-Request-Headers", "authorization,content-type")
+              with urllib.request.urlopen(r, timeout=30) as resp:
+                  check("CORS allows the Android app", resp.headers.get("access-control-allow-origin") == "https://localhost", str(resp.status))
           s, b = req("POST", "/api/auth/login", {"username": creds["username"], "password": creds["password"]})
           check("login (" + mode + ")", s == 200, str(s)); user = json.loads(b)["token"] if s == 200 else None
           s, b = req("GET", "/api/grievances", token=user)

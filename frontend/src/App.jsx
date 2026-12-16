@@ -169,12 +169,8 @@ export default function App() {
   const [sessionId, setSessionId] = useState(null)
 
   /*
-   * Chat sessions are intentionally kept only in React memory.
-   *
-   * Therefore:
-   * - New Chat works during the current page session.
-   * - Selecting an existing chat works during the current page session.
-   * - Refreshing the browser clears the sidebar chat history.
+   * Sidebar list of chats. The chats themselves are saved on this device
+   * (IndexedDB via lib/api.js); saved ones are loaded after sign-in.
    */
   const [chatSessions, setChatSessions] = useState([])
 
@@ -648,6 +644,34 @@ export default function App() {
     rememberChatSession,
     sessionId,
   ])
+
+  /*
+   * Chats are saved on this device (IndexedDB, see lib/localStore.js).
+   * After sign-in, list this user's saved chats in the sidebar.
+   * A refresh still opens a fresh chat; older chats stay one tap away.
+   */
+  useEffect(() => {
+    if (!isAuthenticated) return
+    let cancelled = false
+    api
+      .listSessions()
+      .then((saved) => {
+        if (cancelled) return
+        setChatSessions((prev) => {
+          const savedIds = new Set(saved.map((item) => item.session_id))
+          return [
+            ...prev.filter((item) => !savedIds.has(item.session_id)),
+            ...saved,
+          ]
+        })
+      })
+      .catch((err) => {
+        console.warn('[App] could not read chats saved on this device:', err?.message)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isAuthenticated])
 
   useEffect(() => {
     if (error) {

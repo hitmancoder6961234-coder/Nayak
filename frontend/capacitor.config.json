@@ -1,0 +1,11 @@
+{
+  "appId": "com.nayak.legalassistant",
+  "appName": "Nayak",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

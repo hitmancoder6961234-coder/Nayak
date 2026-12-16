@@ -83,6 +83,17 @@ def processCommand(command: str, session_id: str | None = None, document_context
     return response
 
 
+def answerStateless(command: str, history: list[dict[str, str]], document_context: str = "") -> str:
+    """Same answer pipeline as processCommand, but the caller supplies the history
+    (kept on the user's device) and nothing is stored on the server."""
+    is_detailed = "in detail" in command.lower() or "detailed" in command.lower()
+    legal_context = retrieve_legal_context(command, limit=5)
+    if document_context:
+        legal_context = f"{document_context}\n\n{legal_context}" if legal_context else document_context
+    prompt = format_rag_prompt(command, legal_context, is_detailed)
+    return ask_ai(prompt, history=history)
+
+
 if __name__ == "__main__":
     test_query = "What does the law say about theft?"
     print(processCommand(test_query))
